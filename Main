@@ -1,0 +1,55 @@
+import yfinance as yf
+import pandas as pd
+
+def get_data(ticker, start, end):
+    data = yf.download(ticker, start=start, end=end)
+    if isinstance(data.columns, pd.MultiIndex):
+        data.columns = data.columns.droplevel(1)
+    return data
+
+def build_dataframe(btc, eth):
+    df = pd.DataFrame()
+    df["BTC"] = btc["Close"]
+    df["ETH"] = eth["Close"]
+    df["BTC_Return"] = df["BTC"].pct_change(5)
+    df["ETH_Return"] = df["ETH"].pct_change(5)
+    df["BTC_SMA200"] = df["BTC"].rolling(window=200).mean()
+    return df
+
+def generate_signals(df, btc_threshold=0.02, eth_threshold=0.03):
+    df["Position"] = 0
+    df.loc[
+        (df["BTC_Return"] > btc_threshold) & (df["ETH_Return"] > df["BTC_Return"])& (df["BTC"] > df["BTC_SMA200"]), "Position"
+    ] = -1  # short ETH long BTC
+    df.loc[
+        (df["BTC_Return"] < -btc_threshold) & (df["ETH_Return"] < df["BTC_Return"])& (df["BTC"] > df["BTC_SMA200"]), "Position"
+    ] = 1  # long ETH short BTC
+    df["Signal"] = df["Position"].diff()
+    return df
+
+def calculate_returns(df):
+    df["BTC_Daily"] = df["BTC"].pct_change()
+    df["ETH_Daily"] = df["ETH"].pct_change()
+    df["Strategy_Return"] = df["Position"].shift(1) * (df["BTC_Daily"] - df["ETH_Daily"])
+    df["Cumulative_Strategy"] = (1 + df["Strategy_Return"]).cumprod()
+    df["Cumulative_Market"] = (1 + df["BTC_Daily"]).cumprod()
+    return df
+
+def calculate_metrics(df):
+    total_days = len(df)
+    years = total_days / 252
+    cagr = (df["Cumulative_Strategy"].iloc[-1] ** (1 / years)) - 1
+    sharpe = (df["Strategy_Return"].mean() / df["Strategy_Return"].std()) * (252 ** 0.5)
+    rolling_max = df["Cumulative_Strategy"].cummax()
+    drawdown = (df["Cumulative_Strategy"] - rolling_max) / rolling_max
+    max_drawdown = drawdown.min()
+    print(f"CAGR: {cagr:.2%}")
+    print(f"Sharpe Ratio: {sharpe:.2f}")
+    print(f"Max Drawdown: {max_drawdown:.2%}")
+
+BTC_Data = get_data("BTC-USD", "2020-01-01", "2025-01-01")
+ETH_Data = get_data("ETH-USD", "2020-01-01", "2025-01-01")
+df = build_dataframe(BTC_Data, ETH_Data)
+df = generate_signals(df)
+df = calculate_returns(df)
+calculate_metrics(df)
